@@ -1,40 +1,62 @@
-# SPDX-FileCopyrightText: © 2024 Tiny Tapeout
-# SPDX-License-Identifier: Apache-2.0
+import random
+from collections import deque
 
 import cocotb
-from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import Timer
 
 
 @cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
+async def fir_test(dut):
+    history = deque([0] * 4, maxlen=4)
+    expected = 0
 
-    # Set the clock period to 10 us (100 KHz)
-    clock = Clock(dut.clk, 10, unit="us")
-    cocotb.start_soon(clock.start())
+    async def cycle(x=0, valid=1, ena=1, reset=0):
+        nonlocal expected
+        dut.clk.value = 0
+        dut.rst_n.value = 0 if reset else 1
+        dut.ena.value = ena
+        dut.ui_in.value = x
+        dut.uio_in.value = valid
+        await Timer(500, "ns")
 
-    # Reset
-    dut._log.info("Reset")
-    dut.ena.value = 1
-    dut.ui_in.value = 0
-    dut.uio_in.value = 0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 10)
-    dut.rst_n.value = 1
+        dut.clk.value = 1
+        if reset:
+            history.clear()
+            history.extend([0] * 4)
+            expected = 0
+        elif valid and ena:
+            history.appendleft(x)
+            expected = sum(history) // 4
 
-    dut._log.info("Test project behavior")
+        await Timer(500, "ns")
+        actual = int(dut.uo_out.value)
+        assert actual == expected, (
+            f"x={x}, valid={valid}, ena={ena}, reset={reset}: "
+            f"expected {expected}, received {actual}"
+        )
+        assert int(dut.uio_oe.value) == 0
+        assert int(dut.uio_out.value) == 0
+        return actual
 
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
+    await cycle(reset=1)
 
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
+    # Impulse response, exact expected values.
+    assert [await cycle(v) for v in [252, 0, 0, 0, 0]] == [63, 63, 63, 63, 0]
 
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
+    await cycle(reset=1)
+    assert [await cycle(200) for _ in range(5)] == [50, 100, 150, 200, 200]
 
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+    await cycle(reset=1)
+    assert [await cycle(255) for _ in range(5)] == [63, 127, 191, 255, 255]
+    assert await cycle(0, valid=0) == 255
+    assert await cycle(0, ena=0) == 255
+    assert await cycle(0) == 191
+
+    # Reset has priority even when disabled.
+    assert await cycle(255, valid=0, ena=0, reset=1) == 0
+    assert await cycle(3) == 0  # truncation
+
+    rng = random.Random(42)
+    for _ in range(1000):
+        await cycle(rng.randrange(256), rng.randrange(2),
+                    rng.randrange(2), int(rng.randrange(40) == 0))
