@@ -1,3 +1,4 @@
+
 `timescale 1ns/1ps
 `default_nettype none
 
@@ -11,11 +12,17 @@ module tb;
         $dumpvars(0, tb);
     end
 
+    // Power supply nets for gate-level simulation
+    `ifdef GL_TEST
+        wire VPWR = 1'b1;
+        wire VGND = 1'b0;
+    `endif
+
     tt_um_nicklaus_fir4 dut (
-`ifdef GL_TEST
-        .VPWR(1'b1),
-        .VGND(1'b0),
-`endif
+        `ifdef GL_TEST
+            .VPWR(VPWR),
+            .VGND(VGND),
+        `endif
         .clk(clk),
         .rst_n(rst_n),
         .ena(ena),
@@ -28,3 +35,4 @@ module tb;
 endmodule
 
 `default_nettype wire
+
